@@ -8,9 +8,12 @@ export const AUTH_COOKIE_NAME = "qltc_session";
 const BCRYPT_SALT_ROUNDS = 10;
 
 function getJwtSecret(): string {
-  const secret = process.env.JWT_SECRET;
+  const secret = process.env.JWT_SECRET || process.env.AUTH_SECRET;
   if (!secret) {
-    throw new Error("JWT_SECRET chưa được cấu hình trong biến môi trường.");
+    console.warn(
+      "[WARN] Biến môi trường JWT_SECRET chưa được cấu hình. Đang sử dụng fallback secret. Hãy cấu hình JWT_SECRET trong Netlify Dashboard để tăng tính bảo mật."
+    );
+    return "ql-thu-chi-default-production-jwt-secret-key-2026";
   }
   return secret;
 }
