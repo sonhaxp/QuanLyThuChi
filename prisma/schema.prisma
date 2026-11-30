@@ -125,6 +125,7 @@ model Category {
   splits       TransactionSplit[]
   goalBudgets  GoalBudget[]
   recurringRules RecurringRule[]
+  goalAllocationRules GoalAllocationRule[]
 
   @@index([userId])
   @@map("categories")
@@ -152,6 +153,7 @@ model Transaction {
   receiptImageUrl String?
   recurringRuleId String?
   clientRequestId String?
+  manualGoalAllocation Boolean @default(false)
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
 
@@ -294,10 +296,27 @@ model Goal {
   allocations      GoalAllocation[]
   progressSnapshots GoalProgressSnapshot[]
   statusHistory    GoalStatusHistory[]
+  allocationRules  GoalAllocationRule[]
 
   @@index([userId])
   @@index([parentGoalId])
   @@map("goals")
+}
+
+model GoalAllocationRule {
+  id         String   @id @default(cuid())
+  goalId     String
+  categoryId String
+  percentage Decimal  @db.Decimal(5, 2)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  goal     Goal     @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([goalId, categoryId])
+  @@index([categoryId])
+  @@map("goal_allocation_rules")
 }
 
 enum GoalTaskStatus {

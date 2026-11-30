@@ -13,6 +13,7 @@ import { LoadingBlock } from "@/components/ui/Spinner";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { GoalTaskList } from "@/components/goals/GoalTaskList";
 import { GoalBudgetList } from "@/components/goals/GoalBudgetList";
+import { GoalAllocationRules } from "@/components/goals/GoalAllocationRules";
 import { GoalProgressChart } from "@/components/goals/GoalProgressChart";
 import { GoalEditModal } from "@/components/goals/GoalEditModal";
 import { GoalCard } from "@/components/goals/GoalCard";
@@ -43,7 +44,7 @@ export default function GoalDetailPage() {
     const [d, h, c] = await Promise.all([
       api.get<GoalDetailDto>(`/api/goals/${id}`),
       api.get<{ progressHistory: { recordedAt: string; progressPercent: string }[] }>(`/api/goals/${id}/history`),
-      api.get<CategoryDto[]>("/api/categories?kind=EXPENSE"),
+      api.get<CategoryDto[]>("/api/categories"),
     ]);
     setDetail(d);
     setHistory(h.progressHistory);
@@ -175,6 +176,13 @@ export default function GoalDetailPage() {
         <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <h2 className="mb-3 font-semibold text-slate-800 dark:text-slate-100">Danh sách công việc</h2>
           <GoalTaskList goalId={goal.id} tasks={tasks} onChanged={load} />
+        </section>
+      )}
+
+      {goal.type === "FINANCIAL" && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="mb-3 font-semibold text-slate-800 dark:text-slate-100">Tự động gắn giao dịch theo danh mục</h2>
+          <GoalAllocationRules goalId={goal.id} categories={categories} />
         </section>
       )}
 

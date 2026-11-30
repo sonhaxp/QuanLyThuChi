@@ -59,6 +59,7 @@ export const updateTransactionSchema = z.object({
   note: z.string().max(1000).optional().nullable(),
   receiptImageUrl: z.string().url().max(2000).optional().nullable(),
   splits: z.array(splitSchema).optional(),
+  goalAllocations: z.array(goalAllocationSchema).optional(),
 });
 export type UpdateTransactionInput = z.infer<typeof updateTransactionSchema>;
 

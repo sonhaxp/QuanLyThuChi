@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "../prisma";
 import { AppError } from "../errors";
 import { Decimal, sumDecimal, toDecimal } from "../money";
+import { calculateAutomaticAllocations } from "./goal-allocation-rule.service";
 import type {
   CreateTransactionInput,
   ListTransactionsQuery,
@@ -14,8 +15,8 @@ function isUniqueConstraintError(err: unknown): boolean {
   return typeof err === "object" && err !== null && (err as { code?: string }).code === "P2002";
 }
 
-async function assertWalletUsable(userId: string, walletId: string, label: string) {
-  const wallet = await prisma.wallet.findUnique({ where: { id: walletId } });
+async function assertWalletUsable(userId: string, walletId: string, label: string, db: Prisma.TransactionClient = prisma) {
+  const wallet = await db.wallet.findUnique({ where: { id: walletId } });
   if (!wallet || wallet.userId !== userId) {
     throw AppError.notFound(`Không tìm thấy ${label}.`);
   }
@@ -28,9 +29,10 @@ async function assertWalletUsable(userId: string, walletId: string, label: strin
 async function assertCategoryUsable(
   userId: string,
   categoryId: string,
-  expectedKind: "INCOME" | "EXPENSE"
+  expectedKind: "INCOME" | "EXPENSE",
+  db: Prisma.TransactionClient = prisma
 ) {
-  const category = await prisma.category.findUnique({ where: { id: categoryId } });
+  const category = await db.category.findUnique({ where: { id: categoryId } });
   if (!category || category.userId !== userId) {
     throw AppError.notFound("Không tìm thấy danh mục.");
   }
@@ -42,9 +44,9 @@ async function assertCategoryUsable(
   return category;
 }
 
-async function assertGoalsBelongToUser(userId: string, goalIds: string[]) {
+async function assertGoalsBelongToUser(userId: string, goalIds: string[], db: Prisma.TransactionClient = prisma) {
   if (goalIds.length === 0) return;
-  const goals = await prisma.goal.findMany({ where: { id: { in: goalIds } } });
+  const goals = await db.goal.findMany({ where: { id: { in: goalIds } } });
   const foundIds = new Set(goals.map((g) => g.id));
   for (const id of goalIds) {
     if (!foundIds.has(id)) throw AppError.notFound(`Không tìm thấy mục tiêu ${id}.`);
@@ -117,8 +119,8 @@ export async function listTransactions(userId: string, query: ListTransactionsQu
   return { items, total, page: query.page, pageSize: query.pageSize };
 }
 
-async function getOwnedTransaction(userId: string, id: string) {
-  const transaction = await prisma.transaction.findUnique({ where: { id }, include: transactionInclude });
+async function getOwnedTransaction(userId: string, id: string, db: Prisma.TransactionClient = prisma) {
+  const transaction = await db.transaction.findUnique({ where: { id }, include: transactionInclude });
   if (!transaction || transaction.userId !== userId) {
     throw AppError.notFound("Không tìm thấy giao dịch.");
   }
@@ -170,6 +172,15 @@ export async function createTransaction(userId: string, input: CreateTransaction
 
   try {
     return await prisma.$transaction(async (tx) => {
+      const automaticAllocations = input.type === "TRANSFER" || goalAllocations !== undefined
+        ? []
+        : await calculateAutomaticAllocations(tx, userId,
+            splits && splits.length > 0
+              ? splits.map((split) => ({ categoryId: split.categoryId, amount: split.amount }))
+              : input.categoryId ? [{ categoryId: input.categoryId, amount }] : [],
+            input.type
+          );
+      const allocations = goalAllocations ?? automaticAllocations;
       const transaction = await tx.transaction.create({
         data: {
           userId,
@@ -183,13 +194,14 @@ export async function createTransaction(userId: string, input: CreateTransaction
           note: input.note ?? null,
           receiptImageUrl: input.receiptImageUrl ?? null,
           clientRequestId,
+          manualGoalAllocation: goalAllocations !== undefined,
           ...(splits && splits.length > 0
             ? { splits: { create: splits.map((s) => ({ categoryId: s.categoryId, amount: s.amount, note: s.note ?? null })) } }
             : {}),
-          ...(goalAllocations && goalAllocations.length > 0
+          ...(allocations.length > 0
             ? {
                 allocations: {
-                  create: goalAllocations.map((a) => ({
+                  create: allocations.map((a) => ({
                     goalId: a.goalId,
                     allocatedAmount: a.allocatedAmount,
                     countsTowardProgress: a.countsTowardProgress,
@@ -216,51 +228,74 @@ export async function createTransaction(userId: string, input: CreateTransaction
 }
 
 export async function updateTransaction(userId: string, id: string, input: UpdateTransactionInput) {
-  const existing = await getOwnedTransaction(userId, id);
-
-  const nextAmount = input.amount ?? toDecimal(existing.amount);
-  const nextWalletId = input.walletId ?? existing.walletId;
-  const nextToWalletId =
-    input.toWalletId !== undefined ? input.toWalletId : existing.toWalletId;
-  const nextCategoryId = input.categoryId !== undefined ? input.categoryId : existing.categoryId;
-
-  if (existing.type === "TRANSFER") {
-    if (input.categoryId) {
-      throw AppError.validation("Giao dịch chuyển khoản không có danh mục.");
-    }
-    if (nextToWalletId && nextWalletId === nextToWalletId) {
-      throw AppError.validation("Ví nguồn và ví đích phải khác nhau.");
-    }
-    await assertWalletUsable(userId, nextWalletId, "ví nguồn");
-    if (nextToWalletId) await assertWalletUsable(userId, nextToWalletId, "ví đích");
-  } else {
-    if (input.toWalletId) {
-      throw AppError.validation("Giao dịch thu/chi không có ví đích.");
-    }
-    await assertWalletUsable(userId, nextWalletId, "ví giao dịch");
-    if (nextCategoryId) {
-      await assertCategoryUsable(userId, nextCategoryId, existing.type);
-    }
-  }
-
-  if (input.splits) {
-    validateSplitsSum(nextAmount, input.splits);
-    for (const s of input.splits) {
-      await assertCategoryUsable(userId, s.categoryId, existing.type as "INCOME" | "EXPENSE");
-    }
-  }
-
-  // Sau khi đổi số tiền, các phân bổ mục tiêu hiện có không được vượt quá số tiền mới.
-  const existingAllocatedTotal = sumDecimal(existing.allocations.map((a) => toDecimal(a.allocatedAmount)));
-  if (existingAllocatedTotal.greaterThan(nextAmount)) {
-    throw AppError.validation(
-      "Số tiền mới nhỏ hơn tổng đã phân bổ cho mục tiêu. Hãy điều chỉnh phân bổ trước khi giảm số tiền."
-    );
-  }
-
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "transactions" WHERE "id" = ${id} AND "userId" = ${userId} FOR UPDATE`;
+    const existing = await getOwnedTransaction(userId, id, tx);
+
+    const nextAmount = input.amount ?? toDecimal(existing.amount);
+    const nextWalletId = input.walletId ?? existing.walletId;
+    const nextToWalletId =
+      input.toWalletId !== undefined ? input.toWalletId : existing.toWalletId;
+    const nextCategoryId = input.categoryId !== undefined ? input.categoryId : existing.categoryId;
+
+    if (existing.type === "TRANSFER") {
+      if (input.categoryId) {
+        throw AppError.validation("Giao dịch chuyển khoản không có danh mục.");
+      }
+      if (nextToWalletId && nextWalletId === nextToWalletId) {
+        throw AppError.validation("Ví nguồn và ví đích phải khác nhau.");
+      }
+      await assertWalletUsable(userId, nextWalletId, "ví nguồn", tx);
+      if (nextToWalletId) await assertWalletUsable(userId, nextToWalletId, "ví đích", tx);
+    } else {
+      if (input.toWalletId) {
+        throw AppError.validation("Giao dịch thu/chi không có ví đích.");
+      }
+      await assertWalletUsable(userId, nextWalletId, "ví giao dịch", tx);
+      if (nextCategoryId) {
+        await assertCategoryUsable(userId, nextCategoryId, existing.type, tx);
+      }
+    }
+
+    if (input.splits) {
+      validateSplitsSum(nextAmount, input.splits);
+      for (const s of input.splits) {
+        await assertCategoryUsable(userId, s.categoryId, existing.type as "INCOME" | "EXPENSE", tx);
+      }
+    }
+    if (!input.splits && input.amount !== undefined && existing.splits.length > 0) {
+      validateSplitsSum(nextAmount, existing.splits.map((split) => ({ amount: toDecimal(split.amount) })));
+    }
+
+    if (input.goalAllocations) {
+      validateAllocationsSum(nextAmount, input.goalAllocations);
+      await assertGoalsBelongToUser(userId, input.goalAllocations.map((a) => a.goalId), tx);
+    }
+
+    const existingAllocatedTotal = sumDecimal(existing.allocations.map((a) => toDecimal(a.allocatedAmount)));
+    const shouldRecalculate = !existing.manualGoalAllocation &&
+      (input.categoryId !== undefined || input.amount !== undefined || input.splits !== undefined);
+    if (!input.goalAllocations && !shouldRecalculate && existingAllocatedTotal.greaterThan(nextAmount)) {
+      throw AppError.validation(
+        "Số tiền mới nhỏ hơn tổng đã phân bổ cho mục tiêu. Hãy điều chỉnh phân bổ trước khi giảm số tiền."
+      );
+    }
+
     if (input.splits) {
       await tx.transactionSplit.deleteMany({ where: { transactionId: id } });
+    }
+    let allocations = input.goalAllocations;
+    if (!allocations && shouldRecalculate && existing.type !== "TRANSFER") {
+      const splits = input.splits ?? existing.splits.map((split) => ({
+        categoryId: split.categoryId, amount: toDecimal(split.amount),
+      }));
+      const categoryAmounts = splits.length > 0
+        ? splits.map((split) => ({ categoryId: split.categoryId, amount: split.amount }))
+        : nextCategoryId ? [{ categoryId: nextCategoryId, amount: nextAmount }] : [];
+      allocations = await calculateAutomaticAllocations(tx, userId, categoryAmounts, existing.type);
+    }
+    if (allocations) {
+      await tx.goalAllocation.deleteMany({ where: { transactionId: id } });
     }
     return tx.transaction.update({
       where: { id },
@@ -273,6 +308,15 @@ export async function updateTransaction(userId: string, id: string, input: Updat
         ...(input.categoryId !== undefined ? { categoryId: input.categoryId } : {}),
         ...(input.note !== undefined ? { note: input.note } : {}),
         ...(input.receiptImageUrl !== undefined ? { receiptImageUrl: input.receiptImageUrl } : {}),
+        ...(input.goalAllocations !== undefined ? { manualGoalAllocation: true } : {}),
+        ...(allocations ? {
+          allocations: { create: allocations.map((a) => ({
+            goalId: a.goalId,
+            allocatedAmount: a.allocatedAmount,
+            countsTowardProgress: a.countsTowardProgress,
+            note: a.note ?? null,
+          })) },
+        } : {}),
         ...(input.splits
           ? {
               splits: {
@@ -296,12 +340,13 @@ export async function deleteTransaction(userId: string, id: string) {
 }
 
 export async function setGoalAllocations(userId: string, transactionId: string, input: SetAllocationsInput) {
-  const transaction = await getOwnedTransaction(userId, transactionId);
-  validateAllocationsSum(toDecimal(transaction.amount), input.allocations);
-  await assertGoalsBelongToUser(userId, input.allocations.map((a) => a.goalId));
-
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "transactions" WHERE "id" = ${transactionId} AND "userId" = ${userId} FOR UPDATE`;
+    const transaction = await getOwnedTransaction(userId, transactionId, tx);
+    validateAllocationsSum(toDecimal(transaction.amount), input.allocations);
+    await assertGoalsBelongToUser(userId, input.allocations.map((a) => a.goalId), tx);
     await tx.goalAllocation.deleteMany({ where: { transactionId } });
+    await tx.transaction.update({ where: { id: transactionId }, data: { manualGoalAllocation: true } });
     if (input.allocations.length > 0) {
       await tx.goalAllocation.createMany({
         data: input.allocations.map((a) => ({
@@ -313,6 +358,6 @@ export async function setGoalAllocations(userId: string, transactionId: string, 
         })),
       });
     }
-    return getOwnedTransaction(userId, transactionId);
+    return getOwnedTransaction(userId, transactionId, tx);
   });
 }

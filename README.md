@@ -117,6 +117,13 @@ thư mục [tests/](tests/). Các nguyên tắc quan trọng:
 - Chuyển khoản giữa 2 ví không tính vào tổng thu/chi báo cáo.
 - 1 giao dịch có thể phân bổ cho nhiều mục tiêu; tổng phân bổ không vượt quá số tiền giao dịch.
 - Mỗi phân bổ có cờ `countsTowardProgress` để phân biệt "chi phí thuộc về mục tiêu" và "đóng góp dương vào tiến độ".
+- Trong chi tiết mục tiêu tài chính, cấu hình quy tắc tự động theo nhiều danh mục thu/chi và tỷ lệ % cho mỗi danh mục.
+  Tổng tỷ lệ một danh mục trên tất cả mục tiêu tối đa 100%; phần còn lại không phân bổ. Mục tiêu phải ở trạng thái
+  đang thực hiện. Khoản thu cộng vào doanh thu; khoản chi trừ khi dùng chỉ số thu nhập ròng, không làm giảm tổng doanh thu.
+  Phân bổ được làm tròn xuống 2 chữ số thập phân. Quy tắc áp dụng khi tạo/sửa giao dịch (kể cả khi gắn danh mục cho
+  giao dịch ngân hàng và giao dịch định kỳ), không tự sửa giao dịch cũ khi cấu hình thay đổi. Phân bổ thủ công được ưu tiên.
+  Sau khi sửa phân bổ mục tiêu bằng tay (kể cả xóa hết), các lần sửa sau giữ chế độ thủ công.
+  Cần áp dụng SQL migration `netlify/database/migrations/0004_goal_allocation_rules.sql` sau migration 0003.
 - Tiền dùng kiểu `Decimal` xuyên suốt (DB, service, công thức), không dùng `number`/`float` để tính toán.
 - Mọi API đều lấy `userId` từ JWT đã xác thực trên server, không tin dữ liệu user gửi từ client.
 
@@ -129,13 +136,16 @@ sử dụng hoặc `DELETE /api/api-keys/{id}` để thu hồi key.
 
 Gửi thông báo ngân hàng bằng `POST /api/bank-notification`, với header
 `Authorization: Bearer <API_KEY>`, `Content-Type: application/json` và payload là một JSON object.
-Payload (tối đa 1 MB) được lưu nguyên trạng vào `bank_notification_logs`, gắn với tài khoản sở hữu key;
+Payload (tối đa 1 MB) được lưu vào `bank_notification_logs`, gắn với tài khoản sở hữu key;
 và tự tạo giao dịch cho thông báo Techcombank có dòng đầu dạng `+ VND 3,000` hoặc `- VND 3,000`.
 Giao dịch dùng thời điểm nhận, chưa có danh mục và được gắn vào ví tự tạo **Thông báo ngân hàng**;
 số dư từ thông báo không được dùng làm số dư ban đầu. Có thể chỉnh sửa giao dịch để gắn danh mục sau.
 Mỗi lần gửi hợp lệ tạo một giao dịch mới, kể cả khi nội dung giống nhau. Các log cũ không được xử lý lại.
 Các thông báo không nhận diện được hoặc có ví tự tạo đã đóng chỉ được lưu log, kèm lý do.
 Không gửi thông tin nhạy cảm không cần thiết trong payload.
+Trước khi lưu log hoặc ghi chú giao dịch, hệ thống thay giá trị số dư bằng `***`: các dòng có nhãn
+`Số dư:`, `So du:`, `Balance:` và các trường JSON có tên bắt đầu hoặc kết thúc bằng `soDu` hay `balance`.
+Những định dạng số dư khác không tự nhận diện được; log và giao dịch đã lưu trước thay đổi này không được sửa.
 
 Đăng nhập và mở **Log ngân hàng** (`/bank-notifications`) để xem JSON và thời gian nhận của các log thuộc tài khoản.
 Có thể gọi `GET /api/bank-notification?page=1` bằng cookie đăng nhập để lấy danh sách phân trang, 20 log mỗi trang.

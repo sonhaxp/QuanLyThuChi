@@ -1,5 +1,7 @@
 import { prisma } from "../prisma";
 import { AppError } from "../errors";
+import { toDecimal } from "../money";
+import { calculateAutomaticAllocations } from "./goal-allocation-rule.service";
 import type {
   CreateRecurringRuleInput,
   UpdateRecurringRuleInput,
@@ -106,20 +108,28 @@ export async function processDueRecurringRules(now: Date = new Date()): Promise<
     while (cursor.getTime() <= now.getTime() && (!rule.endDate || cursor.getTime() <= rule.endDate.getTime())) {
       const clientRequestId = `recurring:${rule.id}:${cursor.toISOString().slice(0, 10)}`;
       try {
-        await prisma.transaction.create({
-          data: {
-            userId: rule.userId,
-            type: rule.type,
-            name: rule.name,
-            amount: rule.amount,
-            occurredAt: cursor,
-            walletId: rule.walletId,
-            toWalletId: rule.toWalletId,
-            categoryId: rule.categoryId,
-            note: rule.note,
-            recurringRuleId: rule.id,
-            clientRequestId,
-          },
+        await prisma.$transaction(async (tx) => {
+          const allocations = rule.type !== "TRANSFER" && rule.categoryId
+            ? await calculateAutomaticAllocations(
+                tx, rule.userId, [{ categoryId: rule.categoryId, amount: toDecimal(rule.amount) }], rule.type
+              )
+            : [];
+          await tx.transaction.create({
+            data: {
+              userId: rule.userId,
+              type: rule.type,
+              name: rule.name,
+              amount: rule.amount,
+              occurredAt: cursor,
+              walletId: rule.walletId,
+              toWalletId: rule.toWalletId,
+              categoryId: rule.categoryId,
+              note: rule.note,
+              recurringRuleId: rule.id,
+              clientRequestId,
+              ...(allocations.length ? { allocations: { create: allocations } } : {}),
+            },
+          });
         });
         createdCount += 1;
       } catch (err) {

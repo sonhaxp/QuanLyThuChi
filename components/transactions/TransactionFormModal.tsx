@@ -47,6 +47,7 @@ export function TransactionFormModal({
   const [categoryId, setCategoryId] = useState("");
   const [note, setNote] = useState("");
   const [allocations, setAllocations] = useState<AllocationRow[]>([]);
+  const [allocationsChanged, setAllocationsChanged] = useState(false);
   const [showAllocations, setShowAllocations] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -83,6 +84,7 @@ export function TransactionFormModal({
       setShowAllocations(false);
     }
     setError(null);
+    setAllocationsChanged(false);
   }, [open, editingTransaction, defaultType, wallets]);
 
   const availableCategories = useMemo(
@@ -91,12 +93,15 @@ export function TransactionFormModal({
   );
 
   function addAllocationRow() {
+    setAllocationsChanged(true);
     setAllocations((prev) => [...prev, { goalId: "", allocatedAmount: "", countsTowardProgress: true }]);
   }
   function removeAllocationRow(idx: number) {
+    setAllocationsChanged(true);
     setAllocations((prev) => prev.filter((_, i) => i !== idx));
   }
   function updateAllocationRow(idx: number, patch: Partial<AllocationRow>) {
+    setAllocationsChanged(true);
     setAllocations((prev) => prev.map((row, i) => (i === idx ? { ...row, ...patch } : row)));
   }
 
@@ -110,6 +115,14 @@ export function TransactionFormModal({
     setLoading(true);
     try {
       const validAllocations = allocations.filter((a) => a.goalId && Number(a.allocatedAmount) > 0);
+      if (validAllocations.length !== allocations.length) {
+        setError("Vui lòng chọn mục tiêu và nhập số tiền phân bổ lớn hơn 0 cho từng dòng.");
+        return;
+      }
+      if (new Set(validAllocations.map((a) => a.goalId)).size !== validAllocations.length) {
+        setError("Mỗi mục tiêu chỉ được chọn một lần.");
+        return;
+      }
 
       if (isEdit && editingTransaction) {
         await api.patch(`/api/transactions/${editingTransaction.id}`, {
@@ -120,9 +133,7 @@ export function TransactionFormModal({
           toWalletId: type === "TRANSFER" ? toWalletId : undefined,
           categoryId: type !== "TRANSFER" ? (categoryId || null) : undefined,
           note: note || null,
-        });
-        await api.put(`/api/transactions/${editingTransaction.id}/allocations`, {
-          allocations: validAllocations,
+          ...(allocationsChanged ? { goalAllocations: validAllocations } : {}),
         });
       } else {
         await api.post("/api/transactions", {

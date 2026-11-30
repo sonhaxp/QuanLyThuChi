@@ -94,6 +94,26 @@ describe("processing incoming notifications", () => {
       .toEqual(mocks.createLog.mock.calls[0][0].data.receivedAt);
   });
 
+  it("masks balance before storing the log and transaction note, without masking the transaction amount", async () => {
+    const body = {
+      content,
+      accountBalance: 3241500,
+      nested: [{ "Số dư khả dụng": "secret", note: "Balance: VND 10\r\nNội dung khác" }],
+    };
+    const response = await POST(request(body));
+    expect(response.status).toBe(201);
+    const stored = mocks.createLog.mock.calls[0][0].data.payload;
+    expect(stored.content.notificationBody).toBe(
+      "+ VND 3,000\nTài khoản: 123456789\nSố dư: ***\nIBFT chuyen tien"
+    );
+    expect(stored.accountBalance).toBe("***");
+    expect(stored.nested).toEqual([{ "Số dư khả dụng": "***", note: "Balance: ***\r\nNội dung khác" }]);
+    expect(mocks.createTransaction.mock.calls[0][0].data).toMatchObject({
+      amount: "3000",
+      note: stored.content.notificationBody,
+    });
+  });
+
   it("creates an expense for a negative amount", async () => {
     const response = await POST(request({ content: { ...content, notificationBody: "- VND 15,000\nSố dư: VND 200" } }));
     expect(response.status).toBe(201);
@@ -103,8 +123,9 @@ describe("processing incoming notifications", () => {
   });
 
   it("logs unsupported payloads without creating a transaction", async () => {
-    const response = await POST(request({ content: { appName: "Other", notificationBody: "+ VND 1" } }));
+    const response = await POST(request({ content: { appName: "Other", notificationBody: "+ VND 1\nSo du: 500" } }));
     expect((await response.json()).data).toMatchObject({ status: "SKIPPED", reason: expect.any(String) });
+    expect(mocks.createLog.mock.calls[0][0].data.payload.content.notificationBody).toBe("+ VND 1\nSo du: ***");
     expect(mocks.upsertWallet).not.toHaveBeenCalled();
     expect(mocks.createTransaction).not.toHaveBeenCalled();
   });

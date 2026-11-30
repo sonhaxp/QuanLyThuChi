@@ -5,6 +5,7 @@ import { requireUserId } from "@/lib/auth";
 import { AppError } from "@/lib/errors";
 import { withErrorHandling, jsonOk } from "@/lib/http";
 import { readJsonObject } from "@/lib/json-body";
+import { maskBankNotificationBalances } from "@/lib/bank-notification-privacy";
 import { prisma } from "@/lib/prisma";
 import { saveBankNotification } from "@/lib/services/bank-notification.service";
 
@@ -39,7 +40,7 @@ export const POST = withErrorHandling(async (request: NextRequest) => {
     throw new AppError("API key không hợp lệ.", 401, "UNAUTHORIZED");
   }
 
-  const payload = await readJsonObject(request);
+  const payload = maskBankNotificationBalances(await readJsonObject(request));
   const log = await prisma.$transaction(async (tx) => {
     const updated = await tx.apiKey.updateMany({
       where: { id: key.id, userId: key.userId },
