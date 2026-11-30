@@ -1,9 +1,27 @@
 import type { NextRequest } from "next/server";
+import { z } from "zod";
 import { getBearerApiKey, hashApiKey } from "@/lib/api-key";
+import { requireUserId } from "@/lib/auth";
 import { AppError } from "@/lib/errors";
 import { withErrorHandling, jsonOk } from "@/lib/http";
 import { readJsonObject } from "@/lib/json-body";
 import { prisma } from "@/lib/prisma";
+
+const pageSchema = z.coerce.number().int().min(1).max(100000).default(1);
+const PAGE_SIZE = 20;
+
+export const GET = withErrorHandling(async (request: NextRequest) => {
+  const userId = requireUserId(request);
+  const page = pageSchema.parse(request.nextUrl.searchParams.get("page") ?? undefined);
+  const logs = await prisma.bankNotificationLog.findMany({
+    where: { userId },
+    select: { id: true, payload: true, receivedAt: true },
+    orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
+    skip: (page - 1) * PAGE_SIZE,
+    take: PAGE_SIZE + 1,
+  });
+  return jsonOk({ logs: logs.slice(0, PAGE_SIZE), page, hasMore: logs.length > PAGE_SIZE });
+});
 
 export const POST = withErrorHandling(async (request: NextRequest) => {
   const apiKey = getBearerApiKey(request.headers.get("authorization"));

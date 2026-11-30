@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { AlertTriangle, Check, Clock3, Copy, KeyRound, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { ApiRequestError, api } from "@/lib/client/api";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -243,6 +244,7 @@ export default function ApiKeysPage() {
         </pre>
         <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
           Hiện tại hệ thống chỉ lưu log thông báo, chưa tự động tạo giao dịch.
+          {" "}<Link href="/bank-notifications" className="font-semibold text-brand-600 underline dark:text-brand-300">Xem log ngân hàng</Link>.
         </p>
       </section>
 

@@ -12,6 +12,7 @@ import {
   BarChart3,
   Repeat,
   KeyRound,
+  BellRing,
   Menu,
   X,
   LogOut,
@@ -28,6 +29,7 @@ const navItems = [
   { href: "/reports", label: "Báo cáo", icon: BarChart3 },
   { href: "/recurring", label: "Định kỳ", icon: Repeat },
   { href: "/api-keys", label: "API keys", icon: KeyRound },
+  { href: "/bank-notifications", label: "Log ngân hàng", icon: BellRing },
 ];
 
 export function AppShell({

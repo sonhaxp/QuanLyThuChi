@@ -133,6 +133,9 @@ Payload (tối đa 1 MB) được lưu nguyên trạng vào `bank_notification_l
 endpoint hiện chỉ ghi log, chưa xử lý giao dịch hay nghiệp vụ khác. Không gửi thông tin nhạy cảm không cần thiết
 trong payload.
 
+Đăng nhập và mở **Log ngân hàng** (`/bank-notifications`) để xem JSON và thời gian nhận của các log thuộc tài khoản.
+Có thể gọi `GET /api/bank-notification?page=1` bằng cookie đăng nhập để lấy danh sách phân trang, 20 log mỗi trang.
+
 ## Giả định & giới hạn đã biết
 
 - Ảnh đính kèm (hóa đơn, ảnh mục tiêu) lưu dưới dạng URL; chưa tích hợp object storage.
