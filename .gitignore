@@ -1,0 +1,38 @@
+# Environment
+.env
+.env*.local
+
+# Dependencies
+/node_modules
+
+# Next.js
+/.next/
+/out/
+
+# Production
+/build
+
+# Prisma
+/prisma/migrations/**/migration_lock.toml
+
+# TypeScript incremental build info
+*.tsbuildinfo
+
+# Misc
+.DS_Store
+*.pem
+npm-debug.log*
+
+# Local database
+*.db
+*.sqlite
+
+# Netlify
+.netlify
+
+# Vitest / coverage
+/coverage
+
+# IDE
+.vscode/*
+!.vscode/extensions.json

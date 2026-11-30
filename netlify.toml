@@ -1,0 +1,14 @@
+[build]
+  command = "npm run build"
+  publish = ".next"
+
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
+# Scheduled function: sinh giao dịch định kỳ mỗi ngày lúc 00:10 UTC (~07:10 giờ Việt Nam)
+[functions."process-recurring"]
+  schedule = "10 0 * * *"

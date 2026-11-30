@@ -1,0 +1,377 @@
+// Prisma schema cho ứng dụng Quản lý Thu Chi Cá nhân + Quản lý Mục tiêu.
+// Xem thiết kế đầy đủ tại docs/PHASE1-ARCHITECTURE.md
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================= AUTH =============================
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  wallets       Wallet[]
+  categories    Category[]
+  transactions  Transaction[]
+  goals         Goal[]
+  recurringRules RecurringRule[]
+  auditLogs     AuditLog[]
+
+  @@map("users")
+}
+
+// ============================= VÍ / TÀI KHOẢN =============================
+
+enum WalletType {
+  CASH
+  BANK
+  EWALLET
+  OTHER
+}
+
+model Wallet {
+  id             String     @id @default(cuid())
+  userId         String
+  name           String
+  type           WalletType @default(CASH)
+  initialBalance Decimal    @default(0) @db.Decimal(18, 2)
+  icon           String?
+  color          String?
+  isArchived     Boolean    @default(false)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  user                 User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactionsFrom     Transaction[] @relation("WalletFrom")
+  transactionsTo       Transaction[] @relation("WalletTo")
+
+  @@index([userId])
+  @@map("wallets")
+}
+
+// ============================= DANH MỤC =============================
+
+enum CategoryKind {
+  INCOME
+  EXPENSE
+}
+
+model Category {
+  id         String       @id @default(cuid())
+  userId     String
+  name       String
+  kind       CategoryKind
+  icon       String?
+  color      String?
+  parentId   String?
+  isArchived Boolean      @default(false)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent       Category?      @relation("CategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children     Category[]     @relation("CategoryTree")
+  transactions Transaction[]
+  splits       TransactionSplit[]
+  goalBudgets  GoalBudget[]
+  recurringRules RecurringRule[]
+
+  @@index([userId])
+  @@map("categories")
+}
+
+// ============================= GIAO DỊCH =============================
+
+enum TransactionType {
+  INCOME
+  EXPENSE
+  TRANSFER
+}
+
+model Transaction {
+  id              String          @id @default(cuid())
+  userId          String
+  type            TransactionType
+  name            String
+  amount          Decimal         @db.Decimal(18, 2)
+  occurredAt      DateTime
+  walletId        String
+  toWalletId      String?
+  categoryId      String?
+  note            String?
+  receiptImageUrl String?
+  recurringRuleId String?
+  clientRequestId String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallet        Wallet          @relation("WalletFrom", fields: [walletId], references: [id], onDelete: Restrict)
+  toWallet      Wallet?         @relation("WalletTo", fields: [toWalletId], references: [id], onDelete: Restrict)
+  category      Category?       @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  recurringRule RecurringRule?  @relation(fields: [recurringRuleId], references: [id], onDelete: SetNull)
+  splits        TransactionSplit[]
+  allocations   GoalAllocation[]
+
+  @@unique([userId, clientRequestId])
+  @@index([userId, occurredAt])
+  @@index([walletId])
+  @@index([categoryId])
+  @@map("transactions")
+}
+
+// Chia 1 giao dịch thành nhiều danh mục con (split transaction), tổng amount các split = Transaction.amount
+model TransactionSplit {
+  id            String   @id @default(cuid())
+  transactionId String
+  categoryId    String
+  amount        Decimal  @db.Decimal(18, 2)
+  note          String?
+  createdAt     DateTime @default(now())
+
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  category    Category    @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@index([transactionId])
+  @@map("transaction_splits")
+}
+
+// ============================= GIAO DỊCH ĐỊNH KỲ =============================
+
+enum RecurringFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
+  YEARLY
+}
+
+model RecurringRule {
+  id          String             @id @default(cuid())
+  userId      String
+  name        String
+  type        TransactionType
+  amount      Decimal            @db.Decimal(18, 2)
+  walletId    String
+  toWalletId  String?
+  categoryId  String?
+  frequency   RecurringFrequency
+  interval    Int                @default(1)
+  startDate   DateTime
+  endDate     DateTime?
+  nextRunDate DateTime
+  lastRunDate DateTime?
+  isActive    Boolean            @default(true)
+  note        String?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category     Category?     @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  transactions Transaction[]
+
+  @@index([userId])
+  @@index([nextRunDate, isActive])
+  @@map("recurring_rules")
+}
+
+// ============================= MỤC TIÊU =============================
+
+enum GoalType {
+  FINANCIAL
+  TASK_BASED
+  QUANTITY_BASED
+  TIME_BASED
+  MANUAL
+  COMPOSITE
+}
+
+enum GoalStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  PAUSED
+  COMPLETED
+  CANCELLED
+}
+
+enum FinancialMetric {
+  REVENUE
+  NET_INCOME
+  ACCUMULATED_AMOUNT
+  CUSTOM
+}
+
+model Goal {
+  id            String          @id @default(cuid())
+  userId        String
+  name          String
+  description   String?
+  imageUrl      String?
+  type          GoalType
+  startDate     DateTime
+  endDateExpected DateTime?
+  targetValue   Decimal?        @db.Decimal(18, 2)
+  unit          String?
+  status        GoalStatus      @default(NOT_STARTED)
+  note          String?
+  parentGoalId  String?
+  weight        Decimal         @default(1) @db.Decimal(10, 4)
+
+  // Financial
+  financialMetric FinancialMetric?
+  customActualValue Decimal?      @db.Decimal(18, 2)
+
+  // QuantityBased
+  quantityCurrentValue Decimal?   @db.Decimal(18, 4)
+
+  // TimeBased
+  timeTargetCount    Int?
+  timeCompletedCount Int          @default(0)
+
+  // Manual
+  manualProgressValue Decimal?    @db.Decimal(7, 2)
+
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user       User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parentGoal Goal?   @relation("GoalTree", fields: [parentGoalId], references: [id], onDelete: SetNull)
+  childGoals Goal[]  @relation("GoalTree")
+
+  tasks            GoalTask[]
+  budgets          GoalBudget[]
+  allocations      GoalAllocation[]
+  progressSnapshots GoalProgressSnapshot[]
+  statusHistory    GoalStatusHistory[]
+
+  @@index([userId])
+  @@index([parentGoalId])
+  @@map("goals")
+}
+
+enum GoalTaskStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  DONE
+  CANCELLED
+}
+
+model GoalTask {
+  id           String         @id @default(cuid())
+  goalId       String
+  parentTaskId String?
+  name         String
+  description  String?
+  startDate    DateTime?
+  deadline     DateTime?
+  status       GoalTaskStatus @default(NOT_STARTED)
+  weight       Decimal        @default(1) @db.Decimal(10, 4)
+  order        Int            @default(0)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  goal       Goal       @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  parentTask GoalTask?  @relation("GoalTaskTree", fields: [parentTaskId], references: [id], onDelete: SetNull)
+  subTasks   GoalTask[] @relation("GoalTaskTree")
+
+  @@index([goalId])
+  @@map("goal_tasks")
+}
+
+model GoalBudget {
+  id            String   @id @default(cuid())
+  goalId        String
+  categoryId    String
+  budgetAmount  Decimal  @db.Decimal(18, 2)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  goal     Goal     @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@unique([goalId, categoryId])
+  @@map("goal_budgets")
+}
+
+// Liên kết/phân bổ 1 giao dịch cho 1 mục tiêu (N-N qua bảng trung gian)
+model GoalAllocation {
+  id                  String   @id @default(cuid())
+  transactionId       String
+  goalId              String
+  allocatedAmount     Decimal  @db.Decimal(18, 2)
+  countsTowardProgress Boolean @default(true)
+  note                String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  goal        Goal        @relation(fields: [goalId], references: [id], onDelete: Cascade)
+
+  @@unique([transactionId, goalId])
+  @@index([goalId])
+  @@index([transactionId])
+  @@map("goal_allocations")
+}
+
+model GoalProgressSnapshot {
+  id             String   @id @default(cuid())
+  goalId         String
+  progressPercent Decimal @db.Decimal(7, 2)
+  actualValue    Decimal? @db.Decimal(18, 2)
+  note           String?
+  recordedAt     DateTime @default(now())
+
+  goal Goal @relation(fields: [goalId], references: [id], onDelete: Cascade)
+
+  @@index([goalId, recordedAt])
+  @@map("goal_progress_snapshots")
+}
+
+model GoalStatusHistory {
+  id         String     @id @default(cuid())
+  goalId     String
+  fromStatus GoalStatus?
+  toStatus   GoalStatus
+  note       String?
+  changedAt  DateTime   @default(now())
+
+  goal Goal @relation(fields: [goalId], references: [id], onDelete: Cascade)
+
+  @@index([goalId])
+  @@map("goal_status_history")
+}
+
+// ============================= AUDIT =============================
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+}
+
+model AuditLog {
+  id         String      @id @default(cuid())
+  userId     String
+  entityType String
+  entityId   String
+  action     AuditAction
+  beforeData Json?
+  afterData  Json?
+  createdAt  DateTime    @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, entityType, entityId])
+  @@map("audit_logs")
+}
