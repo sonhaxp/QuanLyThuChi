@@ -1,0 +1,129 @@
+# QuanLyThuChi — Quản lý Thu Chi Cá nhân & Mục tiêu
+
+Ứng dụng web quản lý thu chi cá nhân, tích hợp module **Quản lý Mục tiêu (Goals Management)** linh hoạt,
+mở rộng được cho nhiều loại mục tiêu (tài chính, công việc, số lượng, thời gian, thủ công, tổng hợp).
+
+> Xem phân tích nghiệp vụ, kiến trúc, ERD, công thức tính toán và kế hoạch triển khai đầy đủ tại
+> [docs/PHASE1-ARCHITECTURE.md](docs/PHASE1-ARCHITECTURE.md).
+
+## Công nghệ sử dụng
+
+- **Frontend**: Next.js 15 (App Router) + React 18 + TypeScript + Tailwind CSS + Recharts + lucide-react.
+- **Backend**: Next.js Route Handlers (`app/api/**/route.ts`) gọi xuống Service layer thuần TypeScript.
+- **Database**: PostgreSQL qua Prisma ORM (`prisma/schema.prisma`), dùng kiểu `Decimal` cho mọi giá trị tiền tệ.
+- **Xác thực**: JWT ký bằng `jsonwebtoken`, lưu trong cookie HTTP-only; mật khẩu băm bằng `bcryptjs`.
+- **Giao dịch định kỳ**: Netlify Scheduled Function (`netlify/functions/process-recurring.ts`).
+- **Kiểm thử**: Vitest cho toàn bộ công thức nghiệp vụ (số dư ví, báo cáo, 6 phương pháp tính tiến độ mục tiêu).
+
+Stack được lựa chọn nhất quán với dự án tham khảo `partymanager-netlify` (Next.js + Prisma + Netlify),
+bổ sung thêm lớp xác thực người dùng và kiểu `Decimal` cho dữ liệu tài chính.
+
+## Cấu trúc thư mục
+
+```
+app/
+  (auth)/login, register          # Trang đăng nhập/đăng ký (không có sidebar)
+  (app)/                          # Mọi trang yêu cầu đăng nhập (layout kiểm tra session + AppShell)
+    page.tsx                      # Dashboard
+    transactions/ wallets/ categories/ goals/ reports/ recurring/
+  api/**/route.ts                 # Route Handlers — chỉ validate input (zod) + gọi service, không chứa business logic
+lib/
+  services/                       # Business logic thuần TypeScript, không phụ thuộc Next.js
+    goal-progress/                # 6 calculator tiến độ mục tiêu (strategy pattern) + factory
+    wallet.service.ts, category.service.ts, transaction.service.ts, goal.service.ts,
+    report.service.ts, recurring.service.ts, onboarding.service.ts
+  validation/                     # Zod schema cho từng domain
+  auth.ts, money.ts, errors.ts, http.ts, prisma.ts
+  client/                         # Helper dùng ở phía client (fetch wrapper, format, types, labels)
+components/                       # React components dùng chung + theo từng module
+prisma/schema.prisma              # Toàn bộ data model
+prisma/seed.ts                    # Script seed dữ liệu minh họa (đủ 6 loại mục tiêu)
+netlify/functions/                # Netlify Scheduled Function xử lý giao dịch định kỳ
+tests/                            # Unit test Vitest cho các công thức nghiệp vụ bắt buộc
+```
+
+## Chạy ở local
+
+### 1. Cài đặt
+
+```bash
+npm install
+```
+
+### 2. Cấu hình môi trường
+
+Sao chép `.env.example` thành `.env` và khai báo:
+
+```env
+DATABASE_URL="postgresql://user:password@localhost:5432/quanlythuchi?schema=public"
+JWT_SECRET="chuỗi-bí-mật-ngẫu-nhiên-đủ-dài"
+JWT_EXPIRES_IN_SECONDS=604800
+```
+
+Cần một **PostgreSQL** thật (local, Docker, hoặc Neon/Netlify DB) — ứng dụng dùng kiểu `Decimal`/`numeric`
+và các tính năng chỉ có trên Postgres, không tương thích SQLite.
+
+> Lưu ý: môi trường phát triển dùng để tạo ra mã nguồn này **không có PostgreSQL khả dụng**, nên các bước
+> `db:push`/`db:seed`/chạy ứng dụng thực tế (bước 3-5 dưới đây) chưa được xác minh end-to-end tại đây.
+> Toàn bộ nghiệp vụ tính toán đã được xác minh qua 37 unit test (`npm test`), và `npm run build` + `npm run lint`
+> đã chạy thành công trên toàn bộ source code. Hãy chạy các bước dưới với một Postgres thật để kiểm tra lại
+> luồng end-to-end trước khi đưa vào sử dụng.
+
+### 3. Khởi tạo schema
+
+```bash
+npm run db:push
+```
+
+### 4. (Tùy chọn) Seed dữ liệu minh họa
+
+```bash
+npm run db:seed
+```
+
+Tạo tài khoản demo: `demo@quanlythuchi.vn` / mật khẩu `demo12345`, kèm ví, danh mục, giao dịch và đủ 6 loại mục tiêu.
+
+### 5. Chạy dev server
+
+```bash
+npm run dev
+```
+
+Mở `http://localhost:3000`.
+
+## Kiểm thử & build
+
+```bash
+npm test          # Vitest — 37 test cho công thức nghiệp vụ (xem tests/)
+npm run lint       # ESLint (eslint-config-next)
+npm run build      # Build production (chạy "prisma generate" trước)
+```
+
+## Triển khai lên Netlify
+
+1. Đẩy mã nguồn lên GitHub, import vào Netlify (tự nhận `netlify.toml`: build = `npm run build`, publish = `.next`,
+   plugin `@netlify/plugin-nextjs`).
+2. Bật **Netlify Database** (Neon PostgreSQL) trong tab Database của site — Netlify tự thêm biến `NETLIFY_DATABASE_URL`.
+3. Thêm biến môi trường `JWT_SECRET` (chuỗi ngẫu nhiên đủ dài) trong Site configuration → Environment variables.
+4. Chạy `npx prisma db push` (hoặc `migrate deploy`) nhắm vào database vừa tạo để khởi tạo schema.
+5. Scheduled Function `process-recurring` sẽ tự chạy hàng ngày lúc 00:10 UTC để sinh giao dịch định kỳ đến hạn.
+
+## Nghiệp vụ cốt lõi
+
+Toàn bộ công thức tính toán (số dư ví, báo cáo tổng hợp, 6 phương pháp tính tiến độ mục tiêu, trạng thái quá hạn)
+được mô tả chi tiết và có unit test tương ứng tại [docs/PHASE1-ARCHITECTURE.md §7](docs/PHASE1-ARCHITECTURE.md) và
+thư mục [tests/](tests/). Các nguyên tắc quan trọng:
+
+- Chuyển khoản giữa 2 ví không tính vào tổng thu/chi báo cáo.
+- 1 giao dịch có thể phân bổ cho nhiều mục tiêu; tổng phân bổ không vượt quá số tiền giao dịch.
+- Mỗi phân bổ có cờ `countsTowardProgress` để phân biệt "chi phí thuộc về mục tiêu" và "đóng góp dương vào tiến độ".
+- Tiền dùng kiểu `Decimal` xuyên suốt (DB, service, công thức), không dùng `number`/`float` để tính toán.
+- Mọi API đều lấy `userId` từ JWT đã xác thực trên server, không tin dữ liệu user gửi từ client.
+
+## Giả định & giới hạn đã biết
+
+- Ảnh đính kèm (hóa đơn, ảnh mục tiêu) lưu dưới dạng URL; chưa tích hợp object storage.
+- 1 người dùng = 1 tenant dữ liệu, chưa hỗ trợ chia sẻ ví/mục tiêu nhiều người dùng.
+- Import Excel/CSV cho giao dịch chưa được triển khai trong lần giao này (Phase 4 mở rộng).
+- `eslint-config-next@15.5.29` hiện chỉ hỗ trợ ESLint 7–9, nên dự án cố định ở ESLint 9 dù ESLint 10 đã phát hành.
+# QuanLyThuChi
