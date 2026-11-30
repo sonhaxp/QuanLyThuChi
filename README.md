@@ -122,7 +122,8 @@ thư mục [tests/](tests/). Các nguyên tắc quan trọng:
 
 ## Bank notification API
 
-Người dùng đã đăng nhập có thể tạo API key bằng `POST /api/api-keys` với JSON `{ "name": "Tên thiết bị" }`.
+Người dùng đã đăng nhập có thể tạo và quản lý key tại trang **API keys** (`/api-keys`), hoặc gọi
+`POST /api/api-keys` với JSON `{ "name": "Tên thiết bị" }`.
 Key chỉ được trả về một lần khi tạo; hệ thống chỉ lưu bản băm. Dùng `GET /api/api-keys` để xem tên/trạng thái
 sử dụng hoặc `DELETE /api/api-keys/{id}` để thu hồi key.
 

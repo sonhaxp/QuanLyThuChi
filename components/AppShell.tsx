@@ -11,6 +11,7 @@ import {
   Target,
   BarChart3,
   Repeat,
+  KeyRound,
   Menu,
   X,
   LogOut,
@@ -26,6 +27,7 @@ const navItems = [
   { href: "/goals", label: "Mục tiêu", icon: Target },
   { href: "/reports", label: "Báo cáo", icon: BarChart3 },
   { href: "/recurring", label: "Định kỳ", icon: Repeat },
+  { href: "/api-keys", label: "API keys", icon: KeyRound },
 ];
 
 export function AppShell({
