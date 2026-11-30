@@ -130,11 +130,18 @@ sử dụng hoặc `DELETE /api/api-keys/{id}` để thu hồi key.
 Gửi thông báo ngân hàng bằng `POST /api/bank-notification`, với header
 `Authorization: Bearer <API_KEY>`, `Content-Type: application/json` và payload là một JSON object.
 Payload (tối đa 1 MB) được lưu nguyên trạng vào `bank_notification_logs`, gắn với tài khoản sở hữu key;
-endpoint hiện chỉ ghi log, chưa xử lý giao dịch hay nghiệp vụ khác. Không gửi thông tin nhạy cảm không cần thiết
-trong payload.
+và tự tạo giao dịch cho thông báo Techcombank có dòng đầu dạng `+ VND 3,000` hoặc `- VND 3,000`.
+Giao dịch dùng thời điểm nhận, chưa có danh mục và được gắn vào ví tự tạo **Thông báo ngân hàng**;
+số dư từ thông báo không được dùng làm số dư ban đầu. Có thể chỉnh sửa giao dịch để gắn danh mục sau.
+Mỗi lần gửi hợp lệ tạo một giao dịch mới, kể cả khi nội dung giống nhau. Các log cũ không được xử lý lại.
+Các thông báo không nhận diện được hoặc có ví tự tạo đã đóng chỉ được lưu log, kèm lý do.
+Không gửi thông tin nhạy cảm không cần thiết trong payload.
 
 Đăng nhập và mở **Log ngân hàng** (`/bank-notifications`) để xem JSON và thời gian nhận của các log thuộc tài khoản.
 Có thể gọi `GET /api/bank-notification?page=1` bằng cookie đăng nhập để lấy danh sách phân trang, 20 log mỗi trang.
+Kết quả POST có `status` (`CREATED` hoặc `SKIPPED`), `transactionId` và `reason`; log không nhận diện được
+không tự tạo giao dịch. Trước khi triển khai, áp dụng các SQL migration theo thứ tự, bao gồm
+`netlify/database/migrations/0003_bank_notification_transactions.sql` cho database đã có migration 0002.
 
 ## Giả định & giới hạn đã biết
 

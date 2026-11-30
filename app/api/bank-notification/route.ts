@@ -6,6 +6,7 @@ import { AppError } from "@/lib/errors";
 import { withErrorHandling, jsonOk } from "@/lib/http";
 import { readJsonObject } from "@/lib/json-body";
 import { prisma } from "@/lib/prisma";
+import { saveBankNotification } from "@/lib/services/bank-notification.service";
 
 const pageSchema = z.coerce.number().int().min(1).max(100000).default(1);
 const PAGE_SIZE = 20;
@@ -15,7 +16,7 @@ export const GET = withErrorHandling(async (request: NextRequest) => {
   const page = pageSchema.parse(request.nextUrl.searchParams.get("page") ?? undefined);
   const logs = await prisma.bankNotificationLog.findMany({
     where: { userId },
-    select: { id: true, payload: true, receivedAt: true },
+    select: { id: true, payload: true, receivedAt: true, status: true, reason: true, transactionId: true },
     orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
     skip: (page - 1) * PAGE_SIZE,
     take: PAGE_SIZE + 1,
@@ -45,14 +46,18 @@ export const POST = withErrorHandling(async (request: NextRequest) => {
       data: { lastUsedAt: new Date() },
     });
     if (updated.count === 0) return null;
-    return tx.bankNotificationLog.create({
-      data: { userId: key.userId, payload },
-      select: { id: true, receivedAt: true },
-    });
+    return saveBankNotification(tx, key.userId, payload);
   });
 
   if (!log) {
     throw new AppError("API key không hợp lệ.", 401, "UNAUTHORIZED");
   }
-  return jsonOk({ received: true, logId: log.id, receivedAt: log.receivedAt }, 201);
+  return jsonOk({
+    received: true,
+    logId: log.id,
+    receivedAt: log.receivedAt,
+    status: log.status,
+    reason: log.reason,
+    transactionId: log.transactionId,
+  }, 201);
 });

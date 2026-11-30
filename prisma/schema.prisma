@@ -47,13 +47,22 @@ model ApiKey {
   @@map("api_keys")
 }
 
+enum BankNotificationStatus {
+  CREATED
+  SKIPPED
+}
+
 model BankNotificationLog {
   id         String   @id @default(cuid())
   userId     String
   payload    Json
   receivedAt DateTime @default(now())
+  status     BankNotificationStatus?
+  reason     String?
+  transactionId String? @unique
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transaction Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
 
   @@index([userId, receivedAt])
   @@map("bank_notification_logs")
@@ -77,6 +86,7 @@ model Wallet {
   icon           String?
   color          String?
   isArchived     Boolean    @default(false)
+  notificationSource String?
   createdAt      DateTime   @default(now())
   updatedAt      DateTime   @updatedAt
 
@@ -85,6 +95,7 @@ model Wallet {
   transactionsTo       Transaction[] @relation("WalletTo")
 
   @@index([userId])
+  @@unique([userId, notificationSource])
   @@map("wallets")
 }
 
@@ -151,6 +162,7 @@ model Transaction {
   recurringRule RecurringRule?  @relation(fields: [recurringRuleId], references: [id], onDelete: SetNull)
   splits        TransactionSplit[]
   allocations   GoalAllocation[]
+  bankNotificationLog BankNotificationLog?
 
   @@unique([userId, clientRequestId])
   @@index([userId, occurredAt])

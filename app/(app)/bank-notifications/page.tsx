@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { BellRing, RefreshCw } from "lucide-react";
 import { api, ApiRequestError } from "@/lib/client/api";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -10,6 +11,9 @@ interface BankNotificationLog {
   id: string;
   receivedAt: string;
   payload: unknown;
+  status: "CREATED" | "SKIPPED" | null;
+  reason: string | null;
+  transactionId: string | null;
 }
 
 interface LogsPage {
@@ -91,6 +95,16 @@ export default function BankNotificationsPage() {
                     </p>
                     <span className="break-all text-xs text-slate-400">ID: {log.id}</span>
                   </div>
+                  <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+                    {log.status === "CREATED"
+                      ? log.transactionId ? "Đã tạo giao dịch." : "Đã tạo giao dịch (giao dịch đã bị xóa)."
+                      : log.status === "SKIPPED"
+                        ? `Chưa tạo giao dịch: ${log.reason}`
+                        : "Log cũ, chưa được xử lý tự động."}
+                    {log.transactionId && (
+                      <>{" "}<Link href="/transactions" className="font-semibold text-brand-600 underline dark:text-brand-300">Xem giao dịch</Link></>
+                    )}
+                  </p>
                   <pre className="mt-3 max-h-96 overflow-auto rounded-xl bg-slate-950 p-4 text-xs leading-5 text-slate-100">
                     <code>{JSON.stringify(log.payload, null, 2)}</code>
                   </pre>

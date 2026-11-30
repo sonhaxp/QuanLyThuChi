@@ -240,10 +240,10 @@ export default function ApiKeysPage() {
           <code>{`curl -X POST https://your-domain/api/bank-notification \\
   -H "Authorization: Bearer <API_KEY>" \\
   -H "Content-Type: application/json" \\
-  -d '{"message":"Nội dung thông báo ngân hàng"}'`}</code>
+  -d '{"content":{"appName":"Techcombank","deviceId":"iphone-1","notificationBody":"+ VND 3,000\\nTài khoản: 123456789\\nSố dư: VND 3,241,500\\nIBFT chuyen tien"}}'`}</code>
         </pre>
         <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-          Hiện tại hệ thống chỉ lưu log thông báo, chưa tự động tạo giao dịch.
+          Thông báo Techcombank đúng định dạng được tự động tạo giao dịch chưa có danh mục.
           {" "}<Link href="/bank-notifications" className="font-semibold text-brand-600 underline dark:text-brand-300">Xem log ngân hàng</Link>.
         </p>
       </section>

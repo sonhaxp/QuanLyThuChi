@@ -45,7 +45,7 @@ describe("GET bank notification logs", () => {
     expect(response.status).toBe(200);
     expect(mocks.findMany).toHaveBeenCalledWith({
       where: { userId: "user-1" },
-      select: { id: true, payload: true, receivedAt: true },
+      select: { id: true, payload: true, receivedAt: true, status: true, reason: true, transactionId: true },
       orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
       skip: 20,
       take: 21,

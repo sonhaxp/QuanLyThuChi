@@ -1,0 +1,130 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { parseBankNotification } from "@/lib/services/bank-notification.service";
+
+const mocks = vi.hoisted(() => ({
+  findKey: vi.fn(),
+  updateKey: vi.fn(),
+  upsertWallet: vi.fn(),
+  createTransaction: vi.fn(),
+  createLog: vi.fn(),
+  transaction: vi.fn(),
+}));
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    apiKey: { findUnique: mocks.findKey },
+    $transaction: mocks.transaction,
+  },
+}));
+
+import { POST } from "@/app/api/bank-notification/route";
+
+const content = {
+  appName: "Techcombank",
+  deviceId: "iphone-1",
+  notificationBody: "+ VND 3,000\nTài khoản: 123456789\nSố dư: VND 3,241,500\nIBFT chuyen tien",
+};
+
+function request(body: unknown) {
+  return new NextRequest("http://localhost/api/bank-notification", {
+    method: "POST",
+    headers: { authorization: "Bearer example-key", "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+describe("Techcombank notification parsing", () => {
+  it("extracts signed amounts without confusing them with the balance", () => {
+    expect(parseBankNotification({ content })).toMatchObject({ ok: true, type: "INCOME", amount: "3000" });
+    expect(parseBankNotification({ content: { ...content, notificationBody: "- VND 1,234,567\nSố dư: VND 300" } }))
+      .toMatchObject({ ok: true, type: "EXPENSE", amount: "1234567" });
+  });
+
+  it.each([
+    "+ VND 0",
+    "+ VND 12,34",
+    "Số dư: VND 3,000",
+    "+ VND 1,000.50",
+    "+ VND 10000000000000000",
+    "VND 3,000",
+  ])("does not interpret ambiguous or invalid amount %s", (notificationBody) => {
+    expect(parseBankNotification({ content: { ...content, notificationBody } }).ok).toBe(false);
+  });
+
+  it("ignores unsupported sources and missing bodies", () => {
+    expect(parseBankNotification({ content: { appName: "Other", notificationBody: "+ VND 1" } }).ok).toBe(false);
+    expect(parseBankNotification({ content: { appName: "Techcombank" } }).ok).toBe(false);
+  });
+});
+
+describe("processing incoming notifications", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.findKey.mockResolvedValue({ id: "key-1", userId: "user-1" });
+    mocks.updateKey.mockResolvedValue({ count: 1 });
+    mocks.upsertWallet.mockResolvedValue({ id: "wallet-1", isArchived: false });
+    mocks.createTransaction.mockResolvedValue({ id: "tx-1" });
+    mocks.createLog.mockImplementation(async ({ data }) => ({ id: "log-1", ...data }));
+    mocks.transaction.mockImplementation((fn) => fn({
+      apiKey: { updateMany: mocks.updateKey },
+      wallet: { upsert: mocks.upsertWallet },
+      transaction: { create: mocks.createTransaction },
+      bankNotificationLog: { create: mocks.createLog },
+    }));
+  });
+
+  it("creates an uncategorized transaction and linked log on every valid delivery", async () => {
+    const first = await POST(request({ content }));
+    const second = await POST(request({ content }));
+    expect(first.status).toBe(201);
+    expect((await first.json()).data).toMatchObject({ status: "CREATED", transactionId: "tx-1" });
+    expect(second.status).toBe(201);
+    expect(mocks.createTransaction).toHaveBeenCalledTimes(2);
+    expect(mocks.createTransaction).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        userId: "user-1", walletId: "wallet-1", type: "INCOME", amount: "3000",
+      }),
+    }));
+    expect(mocks.createLog).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ userId: "user-1", status: "CREATED", transactionId: "tx-1" }),
+    }));
+    expect(mocks.createTransaction.mock.calls[0][0].data).not.toHaveProperty("categoryId");
+    expect(mocks.createTransaction.mock.calls[0][0].data.occurredAt)
+      .toEqual(mocks.createLog.mock.calls[0][0].data.receivedAt);
+  });
+
+  it("creates an expense for a negative amount", async () => {
+    const response = await POST(request({ content: { ...content, notificationBody: "- VND 15,000\nSố dư: VND 200" } }));
+    expect(response.status).toBe(201);
+    expect(mocks.createTransaction).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ type: "EXPENSE", amount: "15000" }),
+    }));
+  });
+
+  it("logs unsupported payloads without creating a transaction", async () => {
+    const response = await POST(request({ content: { appName: "Other", notificationBody: "+ VND 1" } }));
+    expect((await response.json()).data).toMatchObject({ status: "SKIPPED", reason: expect.any(String) });
+    expect(mocks.upsertWallet).not.toHaveBeenCalled();
+    expect(mocks.createTransaction).not.toHaveBeenCalled();
+  });
+
+  it("does not create transactions for a closed wallet", async () => {
+    mocks.upsertWallet.mockResolvedValue({ id: "wallet-1", isArchived: true });
+    const response = await POST(request({ content }));
+    expect((await response.json()).data).toMatchObject({ status: "SKIPPED", reason: expect.any(String) });
+    expect(mocks.createTransaction).not.toHaveBeenCalled();
+  });
+
+  it("surfaces database errors instead of claiming success", async () => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.createTransaction.mockRejectedValue(new Error("database error"));
+    try {
+      const response = await POST(request({ content }));
+      expect(response.status).toBe(500);
+      expect(mocks.createLog).not.toHaveBeenCalled();
+    } finally {
+      errorLog.mockRestore();
+    }
+  });
+});
