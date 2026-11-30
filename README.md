@@ -120,6 +120,18 @@ thư mục [tests/](tests/). Các nguyên tắc quan trọng:
 - Tiền dùng kiểu `Decimal` xuyên suốt (DB, service, công thức), không dùng `number`/`float` để tính toán.
 - Mọi API đều lấy `userId` từ JWT đã xác thực trên server, không tin dữ liệu user gửi từ client.
 
+## Bank notification API
+
+Người dùng đã đăng nhập có thể tạo API key bằng `POST /api/api-keys` với JSON `{ "name": "Tên thiết bị" }`.
+Key chỉ được trả về một lần khi tạo; hệ thống chỉ lưu bản băm. Dùng `GET /api/api-keys` để xem tên/trạng thái
+sử dụng hoặc `DELETE /api/api-keys/{id}` để thu hồi key.
+
+Gửi thông báo ngân hàng bằng `POST /api/bank-notification`, với header
+`Authorization: Bearer <API_KEY>`, `Content-Type: application/json` và payload là một JSON object.
+Payload (tối đa 1 MB) được lưu nguyên trạng vào `bank_notification_logs`, gắn với tài khoản sở hữu key;
+endpoint hiện chỉ ghi log, chưa xử lý giao dịch hay nghiệp vụ khác. Không gửi thông tin nhạy cảm không cần thiết
+trong payload.
+
 ## Giả định & giới hạn đã biết
 
 - Ảnh đính kèm (hóa đơn, ảnh mục tiêu) lưu dưới dạng URL; chưa tích hợp object storage.

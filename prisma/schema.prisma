@@ -27,8 +27,36 @@ model User {
   goals         Goal[]
   recurringRules RecurringRule[]
   auditLogs     AuditLog[]
+  apiKeys              ApiKey[]
+  bankNotificationLogs BankNotificationLog[]
 
   @@map("users")
+}
+
+model ApiKey {
+  id         String    @id @default(cuid())
+  userId     String
+  name       String
+  keyHash    String    @unique
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("api_keys")
+}
+
+model BankNotificationLog {
+  id         String   @id @default(cuid())
+  userId     String
+  payload    Json
+  receivedAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, receivedAt])
+  @@map("bank_notification_logs")
 }
 
 // ============================= VÍ / TÀI KHOẢN =============================
