@@ -138,7 +138,8 @@ Gửi thông báo ngân hàng bằng `POST /api/bank-notification`, với header
 `Authorization: Bearer <API_KEY>`, `Content-Type: application/json` và payload là một JSON object.
 Payload (tối đa 1 MB) được lưu vào `bank_notification_logs`, gắn với tài khoản sở hữu key;
 và tự tạo giao dịch cho thông báo Techcombank có dòng đầu dạng `+ VND 3,000` hoặc `- VND 3,000`.
-Giao dịch dùng thời điểm nhận, chưa có danh mục và được gắn vào ví tự tạo **Thông báo ngân hàng**;
+Giao dịch dùng thời điểm nhận và được gắn vào ví tự tạo **Thông báo ngân hàng**;
+quy tắc giao dịch có thể tự gắn danh mục hoặc chuyển sang ví tiền mặt, nếu không khớp thì để trống danh mục.
 số dư từ thông báo không được dùng làm số dư ban đầu. Có thể chỉnh sửa giao dịch để gắn danh mục sau.
 Mỗi lần gửi hợp lệ tạo một giao dịch mới, kể cả khi nội dung giống nhau. Các log cũ không được xử lý lại.
 Các thông báo không nhận diện được hoặc có ví tự tạo đã đóng chỉ được lưu log, kèm lý do.
@@ -152,6 +153,30 @@ Có thể gọi `GET /api/bank-notification?page=1` bằng cookie đăng nhập 
 Kết quả POST có `status` (`CREATED` hoặc `SKIPPED`), `transactionId` và `reason`; log không nhận diện được
 không tự tạo giao dịch. Trước khi triển khai, áp dụng các SQL migration theo thứ tự, bao gồm
 `netlify/database/migrations/0003_bank_notification_transactions.sql` cho database đã có migration 0002.
+
+## Quy tắc giao dịch theo regex
+
+Mở **Quy tắc giao dịch** trong menu hoặc từ trang giao dịch để tạo, sửa, bật/tắt và xóa quy tắc riêng của tài khoản.
+Ví dụ: `NAP VI SHOPEEPAY` → danh mục chi mua sắm; `QT LUONG` → danh mục thu lương;
+`RUT TIEN TAI ATM` → chuyển đến ví tiền mặt đã chọn. Quy tắc chỉ áp dụng tự động cho thông báo ngân hàng mới
+được nhận diện; các giao dịch nhập tay không tự chạy quy tắc khi tạo.
+
+Regex dùng cú pháp RE2, tối đa 256 ký tự, không phân biệt hoa/thường, khớp tên và ghi chú (số dư được che trước khi so khớp).
+Không hỗ trợ lookahead, lookbehind hoặc backreference. Nhập biểu thức không có dấu `/` bao quanh.
+Quy tắc đang bật được xét theo ưu tiên tăng dần, cùng ưu tiên thì xét quy tắc tạo trước; chỉ quy tắc phù hợp đầu tiên được dùng.
+Danh mục chỉ áp dụng cho giao dịch cùng loại thu/chi; chuyển đến tiền mặt chỉ áp dụng cho khoản chi và ví đích phải khác ví nguồn.
+Nếu đích không còn khả dụng, giao dịch vẫn được tạo chưa phân loại và lý do hiển thị trong log/API.
+Gắn danh mục tự áp dụng các quy tắc phân bổ mục tiêu đang hoạt động.
+
+Với lịch sử, nhấn **Xem trước từ đầu**, xem kết quả từng lượt (tối đa 50 giao dịch chưa phân loại được kiểm tra)
+rồi xác nhận áp dụng các giao dịch hiển thị. Giao dịch đã có danh mục hoặc danh mục con được giữ nguyên;
+phân bổ mục tiêu thủ công được giữ nguyên. Không chuyển loại giao dịch đã có phân bổ mục tiêu.
+Hệ thống kiểm tra lại giao dịch, quy tắc và đích trước khi áp dụng; giao dịch hoặc kết quả đề xuất đã thay đổi sẽ bị bỏ qua.
+Chuyển khoản thực sự trừ ví nguồn, cộng ví tiền mặt và không tính vào báo cáo thu/chi: hãy kiểm tra kỹ trước khi xác nhận.
+Sau mỗi lượt có thể xem tiếp hoặc xem lại từ đầu. Quy tắc thay đổi không tự sửa lịch sử đã xử lý.
+
+Trên database hiện có, áp dụng các migration theo thứ tự, bao gồm
+`netlify/database/migrations/0005_transaction_rules.sql` sau migration 0004.
 
 ## Giả định & giới hạn đã biết
 

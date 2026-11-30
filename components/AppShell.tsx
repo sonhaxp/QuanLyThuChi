@@ -13,6 +13,7 @@ import {
   Repeat,
   KeyRound,
   BellRing,
+  ListFilter,
   Menu,
   X,
   LogOut,
@@ -30,6 +31,7 @@ const navItems = [
   { href: "/recurring", label: "Định kỳ", icon: Repeat },
   { href: "/api-keys", label: "API keys", icon: KeyRound },
   { href: "/bank-notifications", label: "Log ngân hàng", icon: BellRing },
+  { href: "/transaction-rules", label: "Quy tắc giao dịch", icon: ListFilter },
 ];
 
 export function AppShell({

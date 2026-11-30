@@ -101,6 +101,7 @@ export default function BankNotificationsPage() {
                       : log.status === "SKIPPED"
                         ? `Chưa tạo giao dịch: ${log.reason}`
                         : "Log cũ, chưa được xử lý tự động."}
+                    {log.status === "CREATED" && log.reason && <>{" "}Không áp dụng quy tắc: {log.reason}</>}
                     {log.transactionId && (
                       <>{" "}<Link href="/transactions" className="font-semibold text-brand-600 underline dark:text-brand-300">Xem giao dịch</Link></>
                     )}

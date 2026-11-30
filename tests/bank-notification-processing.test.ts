@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   createTransaction: vi.fn(),
   createLog: vi.fn(),
   transaction: vi.fn(),
+  rules: vi.fn(),
+  allocationRules: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -66,11 +68,15 @@ describe("processing incoming notifications", () => {
     mocks.upsertWallet.mockResolvedValue({ id: "wallet-1", isArchived: false });
     mocks.createTransaction.mockResolvedValue({ id: "tx-1" });
     mocks.createLog.mockImplementation(async ({ data }) => ({ id: "log-1", ...data }));
+    mocks.rules.mockResolvedValue([]);
+    mocks.allocationRules.mockResolvedValue([]);
     mocks.transaction.mockImplementation((fn) => fn({
       apiKey: { updateMany: mocks.updateKey },
       wallet: { upsert: mocks.upsertWallet },
       transaction: { create: mocks.createTransaction },
       bankNotificationLog: { create: mocks.createLog },
+      transactionRule: { findMany: mocks.rules },
+      goalAllocationRule: { findMany: mocks.allocationRules },
     }));
   });
 
@@ -89,7 +95,7 @@ describe("processing incoming notifications", () => {
     expect(mocks.createLog).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ userId: "user-1", status: "CREATED", transactionId: "tx-1" }),
     }));
-    expect(mocks.createTransaction.mock.calls[0][0].data).not.toHaveProperty("categoryId");
+    expect(mocks.createTransaction.mock.calls[0][0].data.categoryId).toBeNull();
     expect(mocks.createTransaction.mock.calls[0][0].data.occurredAt)
       .toEqual(mocks.createLog.mock.calls[0][0].data.receivedAt);
   });
@@ -120,6 +126,48 @@ describe("processing incoming notifications", () => {
     expect(mocks.createTransaction).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ type: "EXPENSE", amount: "15000" }),
     }));
+  });
+
+  it("applies a matching income category and automatic goal allocation", async () => {
+    mocks.rules.mockResolvedValue([{
+      id: "rule-1", userId: "user-1", pattern: "QT LUONG", action: "CATEGORY",
+      categoryId: "salary", toWalletId: null,
+      category: { id: "salary", userId: "user-1", name: "Lương", kind: "INCOME", isArchived: false },
+      toWallet: null,
+    }]);
+    mocks.allocationRules.mockResolvedValue([{ categoryId: "salary", goalId: "goal-1", percentage: "50" }]);
+    const response = await POST(request({ content: { ...content, notificationBody: "+ VND 3,000\nqt luong" } }));
+    expect(response.status).toBe(201);
+    const data = mocks.createTransaction.mock.calls[0][0].data;
+    expect(data).toMatchObject({ type: "INCOME", categoryId: "salary" });
+    expect(data.allocations.create[0].allocatedAmount.toString()).toBe("1500");
+    expect(data.allocations.create[0].goalId).toBe("goal-1");
+  });
+
+  it("creates an actual transfer for a matched ATM withdrawal", async () => {
+    mocks.rules.mockResolvedValue([{
+      id: "rule-2", userId: "user-1", pattern: "RUT TIEN TAI ATM", action: "TRANSFER",
+      categoryId: null, toWalletId: "cash-1", category: null,
+      toWallet: { id: "cash-1", userId: "user-1", name: "Tiền mặt", type: "CASH", isArchived: false },
+    }]);
+    const response = await POST(request({ content: { ...content, notificationBody: "- VND 10,000\nRUT TIEN TAI ATM" } }));
+    expect(response.status).toBe(201);
+    expect(mocks.createTransaction.mock.calls[0][0].data).toMatchObject({
+      type: "TRANSFER", walletId: "wallet-1", toWalletId: "cash-1", categoryId: null,
+    });
+    expect(mocks.allocationRules).not.toHaveBeenCalled();
+  });
+
+  it("keeps a transaction uncategorized and records a warning for an unavailable target", async () => {
+    mocks.rules.mockResolvedValue([{
+      id: "rule-1", userId: "user-1", pattern: "chuyen tien", action: "CATEGORY",
+      categoryId: "salary", toWalletId: null,
+      category: { id: "salary", userId: "user-1", name: "Lương", kind: "INCOME", isArchived: true },
+      toWallet: null,
+    }]);
+    const response = await POST(request({ content }));
+    expect((await response.json()).data).toMatchObject({ status: "CREATED", reason: expect.any(String) });
+    expect(mocks.createTransaction.mock.calls[0][0].data).toMatchObject({ type: "INCOME", categoryId: null });
   });
 
   it("logs unsupported payloads without creating a transaction", async () => {

@@ -1,4 +1,7 @@
 import type { Prisma } from "@prisma/client";
+import { Decimal } from "../money";
+import { calculateAutomaticAllocations } from "./goal-allocation-rule.service";
+import { loadCompiledRules, matchTransactionRule } from "./transaction-rule.service";
 
 type ParsedNotification =
   | { ok: true; type: "INCOME" | "EXPENSE"; amount: string; note: string }
@@ -61,20 +64,30 @@ export async function saveBankNotification(
       select: { id: true, receivedAt: true, status: true, reason: true, transactionId: true },
     });
   }
+  const rules = await loadCompiledRules(tx, userId);
+  const match = matchTransactionRule(rules, userId, parsed.type, wallet.id, "Thông báo Techcombank", parsed.note);
+  const categoryId = match && !match.issue && match.rule.action === "CATEGORY" ? match.rule.categoryId : null;
+  const toWalletId = match && !match.issue && match.rule.action === "TRANSFER" ? match.rule.toWalletId : null;
+  const allocations = categoryId
+    ? await calculateAutomaticAllocations(tx, userId, [{ categoryId, amount: new Decimal(parsed.amount) }], parsed.type)
+    : [];
   const transaction = await tx.transaction.create({
     data: {
       userId,
       walletId: wallet.id,
-      type: parsed.type,
+      type: toWalletId ? "TRANSFER" : parsed.type,
+      categoryId,
+      toWalletId,
       amount: parsed.amount,
       name: "Thông báo Techcombank",
       note: parsed.note,
       occurredAt: receivedAt,
+      ...(allocations.length ? { allocations: { create: allocations } } : {}),
     },
     select: { id: true },
   });
   return tx.bankNotificationLog.create({
-    data: { userId, payload, receivedAt, status: "CREATED", transactionId: transaction.id },
+    data: { userId, payload, receivedAt, status: "CREATED", transactionId: transaction.id, reason: match?.issue ?? null },
     select: { id: true, receivedAt: true, status: true, reason: true, transactionId: true },
   });
 }

@@ -6,9 +6,13 @@ function isBalanceField(key: string): boolean {
     || normalized.startsWith("balance") || normalized.endsWith("balance");
 }
 
+export function maskBalanceText(value: string): string {
+  return value.replace(/(số[ \t]+dư|so[ \t]+du|balance)([ \t]*:[ \t]*)[^\r\n]*/giu, "$1$2***");
+}
+
 function maskValue(value: unknown): Prisma.InputJsonValue | null {
   if (typeof value === "string") {
-    return value.replace(/(số[ \t]+dư|so[ \t]+du|balance)([ \t]*:[ \t]*)[^\r\n]*/giu, "$1$2***");
+    return maskBalanceText(value);
   }
   if (value === null || typeof value === "boolean" || typeof value === "number") return value;
   if (Array.isArray(value)) return value.map(maskValue);
